@@ -19,6 +19,8 @@ Complete API reference for gabrieltoth.com platform.
 - **[YouTube Upload API](#youtube-upload-api)** - Video upload to YouTube
 - **[YouTube Download API](#youtube-download-api)** - Video download from cloud storage
 - **[Instagram API](#instagram-api)** - Instagram Business Account linking, publishing, and analytics
+- **[User Settings API](#user-settings-api)** - Profile update, preferences, password change, 2FA, invoice download
+- **[Channels API](#channels-api)** - Connect and disconnect social media channels
 
 ### Payments
 
@@ -621,6 +623,339 @@ x-user-id: user-uuid
 
 ---
 
+## User Settings API
+
+Endpoints for managing the authenticated user's profile, preferences, password, two-factor authentication, and invoices. All endpoints require a valid session cookie.
+
+### PUT /api/user/profile
+
+Update the authenticated user's profile name and/or profile photo.
+
+**Request:**
+
+```http
+PUT /api/user/profile HTTP/1.1
+Content-Type: application/json
+Cookie: session=session_token
+
+{
+  "name": "New Display Name",
+  "profilePhoto": "https://example.com/photo.jpg"
+}
+```
+
+**Request Body:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| name | string | No | Display name. Max 100 characters. |
+| profilePhoto | string | No | Profile photo URL. Max 500 characters. |
+
+At least one of `name` or `profilePhoto` must be provided.
+
+**Response (200):**
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "user-uuid",
+    "name": "New Display Name",
+    "email": "user@example.com",
+    "picture": "https://example.com/photo.jpg",
+    "created_at": "2026-01-01T00:00:00.000Z",
+    "updated_at": "2026-06-23T00:00:00.000Z"
+  }
+}
+```
+
+**Error Responses:**
+
+- 400: Invalid input, missing fields, extra fields detected, or name exceeds 100 chars
+- 401: No valid session or session expired
+
+**Security:**
+
+- Session cookie required
+- Extra field rejection (whitelist: only `name` and `profilePhoto`)
+- Type validation on all fields
+- Length limits enforced (name: 100, profilePhoto: 500)
+- Parameterized SQL queries (no injection risk)
+- No stack traces in error responses
+
+---
+
+### PUT /api/user/preferences
+
+Save user preferences. Preferences are stored client-side via `localStorage`; the server only validates the session and logs the action.
+
+**Request:**
+
+```http
+PUT /api/user/preferences HTTP/1.1
+Content-Type: application/json
+Cookie: session=session_token
+
+{
+  "theme": "dark"
+}
+```
+
+**Response (200):**
+
+```json
+{
+  "success": true,
+  "data": {
+    "message": "Preferences saved"
+  }
+}
+```
+
+**Error Responses:**
+
+- 401: No valid session or session expired
+
+**Security:**
+
+- Session cookie required
+- Parameterized SQL queries
+- No stack traces in error responses
+
+---
+
+### POST /api/user/change-password
+
+Change the authenticated user's password. Requires the current password for verification. New passwords are hashed with Argon2id before storage.
+
+**Request:**
+
+```http
+POST /api/user/change-password HTTP/1.1
+Content-Type: application/json
+Cookie: session=session_token
+
+{
+  "currentPassword": "myCurrentPassword",
+  "newPassword": "myNewSecurePassword123!"
+}
+```
+
+**Request Body:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| currentPassword | string | Yes | Current password (verified against stored Argon2id hash) |
+| newPassword | string | Yes | New password. Minimum 8 characters. |
+
+**Response (200):**
+
+```json
+{
+  "success": true,
+  "data": {
+    "message": "Password changed successfully"
+  }
+}
+```
+
+**Error Responses:**
+
+- 400: Invalid input, missing fields, extra fields detected, new password < 8 chars
+- 401: No valid session, session expired, current password incorrect, or account has no password set (OAuth-only account)
+
+**Security:**
+
+- Session cookie required
+- Current password verified with constant-time Argon2id comparison
+- New password hashed with Argon2id before storage (peppered)
+- Extra field rejection (whitelist: only `currentPassword` and `newPassword`)
+- Parameterized SQL queries
+- No stack traces in error responses
+
+---
+
+### POST /api/user/2fa/enable
+
+Enable two-factor authentication. Currently returns a placeholder TOTP secret and QR code — full 2FA implementation is pending.
+
+**Request:**
+
+```http
+POST /api/user/2fa/enable HTTP/1.1
+Cookie: session=session_token
+```
+
+**Response (200):**
+
+```json
+{
+  "success": true,
+  "data": {
+    "secret": "placeholder-secret",
+    "qrCode": "data:image/png;base64,placeholder"
+  }
+}
+```
+
+**Error Responses:**
+
+- 401: No valid session or session expired
+
+---
+
+### POST /api/user/2fa/disable
+
+Disable two-factor authentication. Currently a placeholder that always succeeds.
+
+**Request:**
+
+```http
+POST /api/user/2fa/disable HTTP/1.1
+Cookie: session=session_token
+```
+
+**Response (200):**
+
+```json
+{
+  "success": true,
+  "data": {
+    "message": "2FA disabled"
+  }
+}
+```
+
+**Error Responses:**
+
+- 401: No valid session or session expired
+
+---
+
+### GET /api/user/invoices/[id]/download
+
+Download an invoice PDF. Currently unavailable — Stripe integration has not been implemented.
+
+**Request:**
+
+```http
+GET /api/user/invoices/inv-001/download HTTP/1.1
+Cookie: session=session_token
+```
+
+**Response (404):**
+
+```json
+{
+  "error": "Invoices not available"
+}
+```
+
+---
+
+## Channels API
+
+Endpoints for connecting and disconnecting social media platform accounts. Each platform requires OAuth authorization; the connect endpoint returns the redirect URL for the OAuth flow.
+
+Supported platforms: `youtube`, `facebook`, `instagram`, `twitter`, `linkedin`, `twitch`, `tiktok`
+
+### POST /api/channels/connect
+
+Initiate connection to a social media platform. Validates the platform name and returns the OAuth authorization redirect URL.
+
+**Request:**
+
+```http
+POST /api/channels/connect HTTP/1.1
+Content-Type: application/json
+Cookie: session=session_token
+
+{
+  "platform": "youtube"
+}
+```
+
+**Request Body:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| platform | string | Yes | Social media platform. Must be one of: `youtube`, `facebook`, `instagram`, `twitter`, `linkedin`, `twitch`, `tiktok` |
+
+**Response (200):**
+
+```json
+{
+  "success": true,
+  "data": {
+    "redirectUrl": "/api/auth/oauth/authorize?platform=youtube"
+  }
+}
+```
+
+**Error Responses:**
+
+- 400: Invalid input, missing platform, empty string, or unsupported platform
+- 401: No valid session or session expired
+
+**Security:**
+
+- Session cookie required
+- Platform validated against whitelist (7 supported platforms)
+- Extra field rejection (whitelist: only `platform`)
+- Parameterized SQL queries
+- No stack traces in error responses
+
+---
+
+### POST /api/channels/disconnect
+
+Disconnect a social media platform. Removes the linked account record and associated OAuth tokens from the database.
+
+**Request:**
+
+```http
+POST /api/channels/disconnect HTTP/1.1
+Content-Type: application/json
+Cookie: session=session_token
+
+{
+  "platform": "youtube"
+}
+```
+
+**Request Body:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| platform | string | Yes | Social media platform. Must be one of: `youtube`, `facebook`, `instagram`, `twitter`, `linkedin`, `twitch`, `tiktok` |
+
+**Response (200):**
+
+```json
+{
+  "success": true,
+  "data": {
+    "message": "Disconnected from youtube"
+  }
+}
+```
+
+**Error Responses:**
+
+- 400: Invalid input, missing platform, empty string, or unsupported platform
+- 401: No valid session or session expired
+
+**Security:**
+
+- Session cookie required
+- Platform validated against whitelist
+- Extra field rejection (whitelist: only `platform`)
+- Deletes from both `linked_accounts` and `oauth_tokens` tables (scoped to session user_id)
+- Parameterized SQL queries
+- No stack traces in error responses
+
+---
+
 ## YouTube Download API
 
 ### GET /api/youtube/download/[mediaId]
@@ -924,6 +1259,17 @@ For API issues or questions:
 
 ## Changelog
 
+### v1.3.0 (2026-06-23)
+
+- User Settings API: profile update (PUT /api/user/profile)
+- User Settings API: preferences save (PUT /api/user/preferences)
+- User Settings API: change password (POST /api/user/change-password)
+- User Settings API: 2FA enable/disable (POST /api/user/2fa/enable, POST /api/user/2fa/disable)
+- User Settings API: invoice download stub (GET /api/user/invoices/[id]/download)
+- Channels API: connect/disconnect (POST /api/channels/connect, POST /api/channels/disconnect)
+- Session-based auth for all user settings and channels endpoints
+- Social platform whitelist: youtube, facebook, instagram, twitter, linkedin, twitch, tiktok
+
 ### v1.2.0 (2026-06-22)
 
 - Instagram API: OAuth authorize/callback/disconnect
@@ -953,4 +1299,4 @@ For API issues or questions:
 
 ---
 
-**Last Updated**: June 22, 2026
+**Last Updated**: June 23, 2026

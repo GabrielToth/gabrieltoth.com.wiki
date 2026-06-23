@@ -16,6 +16,12 @@
 - [[API]]
 - [[API-Auth]]
 
+### ADRs (Architecture Decision Records)
+
+- [[docs/adr/ADR-001-remove-supabase-auth|ADR-001: Remove Supabase Auth]]
+- [[docs/adr/ADR-002-migrate-docs-to-wiki|ADR-002: Migrate docs to Wiki]]
+- [[docs/adr/ADR-003-hmac-oauth-state|ADR-003: HMAC OAuth State]]
+
 ### Development
 
 - [[Developer-Guide]]

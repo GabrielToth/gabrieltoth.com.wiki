@@ -86,7 +86,7 @@ Register a new user account with email and password.
 - Password hashed with Argon2id
 - Input sanitized to prevent XSS
 - SQL injection prevention
-- Rate limiting: 5 requests per hour per IP
+- Rate limiting: 3 requests per hour per IP
 
 ---
 
@@ -399,6 +399,7 @@ Returns the current authenticated user's information.
 
 ```
 GET /api/auth/me
+Cookie: session=session_token
 ```
 
 **Response (200):**
@@ -418,6 +419,22 @@ GET /api/auth/me
 **Error Responses:**
 
 - 401: Not authenticated or session expired
+
+**Server-Side Session Retrieval:**
+
+For server components and API routes, use the `getServerSession(request)` wrapper from `src/lib/auth/get-server-session.ts`. It extracts the session ID from the `session` cookie, validates it against the database, and returns the user ID or null if invalid/expired. This is the recommended way to authenticate server-side without manually parsing cookies. Example:
+
+```typescript
+import { getServerSession } from "@/lib/auth/get-server-session"
+import { NextRequest } from "next/server"
+
+export async function GET(request: NextRequest) {
+  const session = await getServerSession(request)
+  if (!session) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 })
+  }
+  // session.userId is the authenticated user's UUID
+}
 
 ---
 
@@ -440,11 +457,29 @@ GET /api/auth/me
 
 ### Rate Limiting
 
-- Login attempts: 5 failed attempts per 15 minutes per email/IP
+All auth endpoints use `rateLimitByKey()` from `src/lib/rate-limit.ts`. Limits are enforced per IP address with a sliding window implemented via `@upstash/ratelimit` (Upstash Redis). If Upstash is not configured, rate limiting falls back to allow-all.
+
+- Login attempts: 5 failed attempts per 15 minutes (sliding window)
 - Account lockout: 15 minutes after exceeding limit
-- Password reset: No limit (generic response prevents abuse)
+- Password reset: 5 requests per 15 minutes (sliding window)
 - Email check: 10 requests per minute per IP
 - Verification email: 3 requests per hour per email
+- Register: 3 requests per hour per IP
+- All state-changing auth endpoints: rate limited with distinct keys
+
+### CSRF Protection
+
+All state-changing auth requests (POST /login, POST /logout, POST /forgot-password, POST /reset-password, POST /register) require a valid CSRF token. CSRF tokens are **one-time use** — after each successful state-changing mutation, the token is invalidated and a new one is generated. The new token is returned in the response body at `data.csrfToken`. Clients should update their stored token after each mutation.
+
+Get a CSRF token from `GET /api/auth/csrf`.
+
+**CSRF Token Implementation:**
+
+- Tokens are stored in an in-memory Map keyed by session token
+- Each token expires after 24 hours of inactivity
+- Validation uses `crypto.timingSafeEqual()` for constant-time comparison
+- Token regeneration: after each successful POST/PUT/DELETE, the old token is removed and a new one is generated
+- The middleware checks `x-csrf-token` header or `csrfToken` body field
 
 ### Security Headers
 
@@ -467,6 +502,9 @@ Required environment variables:
 ```bash
 # Database
 DATABASE_URL=postgresql://user:password@localhost:5432/dbname
+SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
 
 # Email Service (Resend)
 RESEND_API_KEY=re_xxxxxxxxxxxxx
@@ -477,11 +515,14 @@ GOOGLE_CLIENT_SECRET=your_client_secret
 NEXT_PUBLIC_GOOGLE_CLIENT_ID=your_client_id
 
 # Security
-ARGON2_MEMORY_COST=64
-SESSION_TIMEOUT=1800000  # 30 minutes in milliseconds
+ARGON2_MEMORY_COST=19456  # Argon2id memory cost in KiB (default)
 VERIFICATION_TOKEN_EXPIRY=86400000  # 24 hours in milliseconds
-JWT_SECRET=your_jwt_secret_key
+JWT_SECRET=your_jwt_secret_key  # Used for temp tokens (password-reset, email-verify), NOT for sessions
 TOKEN_ENCRYPTION_KEY=your_encryption_key
+
+# Rate Limiting (optional — Upstash Redis)
+UPSTASH_REDIS_REST_URL=https://your-region.upstash.io
+UPSTASH_REDIS_REST_TOKEN=your_token
 
 # URLs
 NEXT_PUBLIC_APP_URL=http://localhost:3000
@@ -515,14 +556,19 @@ curl -X GET "https://gabrieltoth.com/api/auth/verify-email/token_from_email"
 ### Complete Login Flow
 
 ```bash
+# 0. Get CSRF token first
+CSRF_TOKEN=$(curl -s -c cookies.txt https://gabrieltoth.com/api/auth/csrf | jq -r '.data.csrfToken')
+
 # 1. Login
 curl -X POST https://gabrieltoth.com/api/auth/login \
   -H "Content-Type: application/json" \
+  -H "x-csrf-token: $CSRF_TOKEN" \
   -d '{
     "email": "john@example.com",
     "password": "SecurePass123!",
     "rememberMe": false
   }' \
+  -b cookies.txt \
   -c cookies.txt
 
 # 2. Access protected resource
@@ -533,26 +579,35 @@ curl -X GET https://gabrieltoth.com/api/auth/me \
 ### Password Reset Flow
 
 ```bash
+# 0. Get CSRF token first
+CSRF_TOKEN=$(curl -s https://gabrieltoth.com/api/auth/csrf | jq -r '.data.csrfToken')
+
 # 1. Request password reset
 curl -X POST https://gabrieltoth.com/api/auth/forgot-password \
   -H "Content-Type: application/json" \
-  -d '{"email": "john@example.com"}'
+  -H "x-csrf-token: $CSRF_TOKEN" \
+  -d '{"email": "john@example.com", "csrfToken": "'$CSRF_TOKEN'"}'
 
-# 2. Reset password (click link in email)
+# 2. Reset password (click link in email — get a new CSRF token first)
+CSRF_TOKEN=$(curl -s https://gabrieltoth.com/api/auth/csrf | jq -r '.data.csrfToken')
 curl -X POST https://gabrieltoth.com/api/auth/reset-password \
   -H "Content-Type: application/json" \
+  -H "x-csrf-token: $CSRF_TOKEN" \
   -d '{
     "token": "reset_token_from_email",
     "password": "NewSecurePass123!",
     "confirmPassword": "NewSecurePass123!"
   }'
 
-# 3. Login with new password
+# 3. Login with new password (get a fresh CSRF token first)
+CSRF_TOKEN=$(curl -s https://gabrieltoth.com/api/auth/csrf | jq -r '.data.csrfToken')
 curl -X POST https://gabrieltoth.com/api/auth/login \
   -H "Content-Type: application/json" \
+  -H "x-csrf-token: $CSRF_TOKEN" \
   -d '{
     "email": "john@example.com",
-    "password": "NewSecurePass123!"
+    "password": "NewSecurePass123!",
+    "csrfToken": "'$CSRF_TOKEN'"
   }'
 ```
 

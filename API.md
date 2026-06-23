@@ -72,7 +72,12 @@ All API endpoints follow a consistent response format:
 
 ## Authentication
 
-Most endpoints require authentication via session cookies. See [Authentication API](API-Auth) for details.
+Most endpoints require authentication via the `session` cookie. All state-changing endpoints (POST, PUT, DELETE) additionally require:
+
+- **CSRF token**: Passed via `x-csrf-token` header or `csrfToken` body field. Get a token from `GET /api/auth/csrf`. Tokens are one-time use — regenerate after each mutation.
+- **Rate limiting**: 5 requests per 15 minutes (sliding window via Upstash Redis, falls back to allow-all).
+
+See [Authentication API](API-Auth) for details on session management.
 
 ---
 
@@ -1189,6 +1194,14 @@ Different endpoints have different rate limits:
 | /contact | 3 requests | 1 hour |
 | /auth/login | 5 attempts | 15 minutes |
 | /auth/register | 3 requests | 1 hour |
+| /auth/forgot-password | 5 requests | 15 minutes |
+| /auth/reset-password | 5 requests | 15 minutes |
+| /user/profile (PUT) | 5 requests | 15 minutes |
+| /user/preferences (PUT) | 5 requests | 15 minutes |
+| /user/change-password (POST) | 5 requests | 15 minutes |
+| /user/2fa/* (POST) | 5 requests | 15 minutes |
+| /channels/connect (POST) | 5 requests | 15 minutes |
+| /channels/disconnect (POST) | 5 requests | 15 minutes |
 | /payments/* | 10 requests | 1 minute |
 | /credits/grant | 10 requests | 1 minute |
 
@@ -1222,7 +1235,11 @@ X-RateLimit-Reset: 1619712000
 
 ### CSRF Protection
 
-All state-changing requests (POST, PUT, DELETE) require a valid CSRF token. Get a token from `/auth/csrf`.
+All state-changing requests (POST, PUT, DELETE) require a valid CSRF token. Get a token from `GET /api/auth/csrf`.
+
+CSRF tokens are **one-time use** — after each successful state-changing mutation, the token is invalidated and a new one is regenerated. The new token is returned in the response body at `data.csrfToken`. Clients must update their stored token after each mutation and include the new token in subsequent requests.
+
+Token validation uses `crypto.timingSafeEqual()` (constant-time comparison) and accepts the token via `x-csrf-token` header or `csrfToken` body field.
 
 ### Authentication
 
@@ -1258,6 +1275,16 @@ For API issues or questions:
 ---
 
 ## Changelog
+
+### v1.3.1 (2026-06-23)
+
+- CSRF protection added to all 7 state-changing Phase H routes (profile, preferences, change-password, 2fa enable/disable, channels connect/disconnect)
+- CSRF token regeneration after every successful mutation (one-time use)
+- Rate limiting added to all 8 Phase H routes (5 req/15 min sliding window via Upstash Redis)
+- Auth unification: removed NextAuth dependency, all auth is now custom session-cookie based
+- Service role key consolidation: `getAdminClient()` singleton from `src/lib/supabase/server.ts`
+- Custom `getServerSession(request)` wrapper for server-side session retrieval
+- All session-required endpoints now validate CSRF + enforce rate limits
 
 ### v1.3.0 (2026-06-23)
 

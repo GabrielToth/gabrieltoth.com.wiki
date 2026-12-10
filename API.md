@@ -19,6 +19,7 @@ Complete API reference for gabrieltoth.com platform.
 - **[YouTube Upload API](#youtube-upload-api)** - Video upload to YouTube
 - **[YouTube Download API](#youtube-download-api)** - Video download from cloud storage
 - **[Instagram API](#instagram-api)** - Instagram Business Account linking, publishing, and analytics
+- **[TikTok Content Posting API](#tiktok-content-posting-api)** - Direct Post and inbox draft uploads
 - **[User Settings API](#user-settings-api)** - Profile update, preferences, password change, 2FA, invoice download
 - **[Channels API](#channels-api)** - Connect and disconnect social media channels
 
@@ -628,6 +629,59 @@ x-user-id: user-uuid
 
 ---
 
+## TikTok Content Posting API
+
+TikTok endpoints require a valid session cookie. State changing requests also require a CSRF token from `GET /api/auth/csrf`.
+
+### POST /api/platform/tiktok/publish/inbox/video/init
+
+Start a video upload to the authenticated creator's TikTok inbox. This uses the `video.upload` scope and does not publish a post or select its audience.
+
+**Request:**
+
+```http
+POST /api/platform/tiktok/publish/inbox/video/init HTTP/1.1
+Content-Type: application/json
+X-CSRF-Token: csrf-token-value
+Cookie: session=session-token
+
+{
+  "source": "FILE_UPLOAD",
+  "videoSize": 1024
+}
+```
+
+`videoSize` is the video file size in bytes. The endpoint returns the TikTok upload URL and chunk plan. Upload the file to that URL with `PUT`, then poll the status endpoint. The upload URL is a bearer URL and must not be logged or shared.
+
+**Response (201):**
+
+```json
+{
+  "success": true,
+  "publishId": "inbox-publish-id",
+  "uploadUrl": "https://open-upload.tiktokapis.com/video/?upload_id=...",
+  "uploadMethod": "FILE_UPLOAD",
+  "chunkSize": 1024,
+  "totalChunkCount": 1
+}
+```
+
+**Rate Limits:** 6 initialization requests per minute and at most 5 inbox upload attempts per 24 hours per session user.
+
+**Errors:** 400 invalid input, 401 missing session, 403 invalid CSRF or missing `video.upload` permission, 413 oversized request, 429 rate limit reached, 502 TikTok rejected the request.
+
+The creator must open the TikTok inbox notification, finish editing, and choose the audience in TikTok. For private sandbox testing, choose **Only me** before posting. Inbox delivery is not publication.
+
+### GET /api/platform/tiktok/publish/status?publishId={id}
+
+Get the status of a publish job belonging to the authenticated session user. The endpoint is limited to 30 requests per minute per user, which permits the existing two second poll interval for up to 120 attempts.
+
+For an inbox upload, polling stops when TikTok returns `SEND_TO_USER_INBOX`. The response omits a post URL and does not represent the inbox draft as a post published by this application.
+
+**Errors:** 400 invalid publish ID, 401 missing session, 404 job not found or TikTok account not linked, 429 rate limit reached.
+
+---
+
 ## User Settings API
 
 Endpoints for managing the authenticated user's profile, preferences, password, two-factor authentication, and invoices. All endpoints require a valid session cookie.
@@ -1202,6 +1256,10 @@ Different endpoints have different rate limits:
 | /user/2fa/* (POST) | 5 requests | 15 minutes |
 | /channels/connect (POST) | 5 requests | 15 minutes |
 | /channels/disconnect (POST) | 5 requests | 15 minutes |
+| /api/platform/tiktok/creator-info | 10 requests | 1 minute |
+| /api/platform/tiktok/publish/status | 30 requests | 1 minute |
+| /api/platform/tiktok/publish/inbox/video/init | 6 requests | 1 minute |
+| /api/platform/tiktok/publish/inbox/video/init | 5 requests | 24 hours |
 | /payments/* | 10 requests | 1 minute |
 | /credits/grant | 10 requests | 1 minute |
 
@@ -1276,6 +1334,12 @@ For API issues or questions:
 
 ## Changelog
 
+### v1.3.2 (2026-12-10)
+
+- Added the TikTok inbox upload endpoint using the `video.upload` scope.
+- Documented session and CSRF requirements, chunk transfer, per user quotas, and creator completion in TikTok.
+- Clarified that inbox delivery is not publication and that the creator chooses the audience in TikTok.
+
 ### v1.3.1 (2026-06-23)
 
 - CSRF protection added to all 7 state-changing Phase H routes (profile, preferences, change-password, 2fa enable/disable, channels connect/disconnect)
@@ -1326,4 +1390,4 @@ For API issues or questions:
 
 ---
 
-**Last Updated**: June 23, 2026
+**Last Updated**: December 10, 2026
